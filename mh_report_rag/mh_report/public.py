@@ -95,7 +95,9 @@ class PublicReport(Strict):
     combined_narrative: bool = False
     narrative_audit: list[NarrativeAudit] = []
     section_evidence: list[SectionEvidence] = []
-    external_fallback_reason: Literal["not_configured", "provider_http_error", "provider_unavailable",
+    external_fallback_reason: Literal["not_configured", "provider_auth_error", "invalid_request",
+                                     "permission_denied", "model_unavailable", "provider_timeout",
+                                     "provider_service_error", "provider_quota_error", "provider_http_error", "provider_unavailable",
                                      "provider_incomplete", "provider_refusal", "provider_empty",
                                      "provider_error", "validation_failed", "setup_failed",
                                      "no_accepted_narrative"] | None = None

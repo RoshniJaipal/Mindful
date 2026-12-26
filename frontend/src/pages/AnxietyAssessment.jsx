@@ -1,3 +1,5 @@
+import QuestionSteps, { Preparing } from '../components/QuestionSteps.jsx';
+import AssessmentProgress from '../components/AssessmentProgress.jsx';
 import { useState } from 'react';
 import { Link } from '../components/SiteLink.jsx';
 import IndividualReport from '../components/IndividualReport.jsx';
@@ -57,15 +59,17 @@ export default function AnxietyAssessment() {
 
   const isComplete = !validateAnxietyResponses(responses);
   return (
-    <main className="assessment-page container">
+    <main data-theme="anxiety" className="assessment-page container">
       <Link className="text-classifier-back" to="/">← Back to home</Link>
       {!result && <header className="assessment-heading">
-        <h1>Anxiety Screening</h1>
-        <p className="screening-quote">“Take a breath. You don't have to figure everything out at once.”</p>
+        <h1 tabIndex={-1}>Academic Anxiety Screening</h1>
         <p>This experimental screening estimate is not a diagnosis and cannot replace professional assessment. For concerns, speak with a qualified mental-health professional.</p>
       </header>}
 
       {!result && <form className="assessment-form" onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
+        <AssessmentProgress answers={responses} />
+        <Preparing busy={isSubmitting} />
+        <QuestionSteps busy={isSubmitting} answers={responses}>
         {ANXIETY_QUESTIONS.map((question, index) => (
           <fieldset className="assessment-question" key={question.trim()}>
             <legend>{question.trim()}</legend>
@@ -94,10 +98,11 @@ export default function AnxietyAssessment() {
           checked={externalAIConsent} onChange={setExternalAIConsent} disabled={isSubmitting} />
         <div className="assessment-submit-row">
           <button className="button button--primary" type="submit" disabled={!isComplete || isSubmitting}>
-            {isSubmitting ? 'Preparing estimate…' : 'View screening estimate'}
+            {isSubmitting ? 'Preparing estimate…' : 'View report'}
           </button>
           <span className="assessment-submit-note">Your answers are used for this request only.</span>
         </div>
+        </QuestionSteps>
       </form>}
 
       {error && <p className="assessment-message assessment-message--error" role="alert">{error.message}</p>}
@@ -105,7 +110,7 @@ export default function AnxietyAssessment() {
         <section className="screening-results" aria-labelledby="anxiety-result-heading">
           <h2 id="anxiety-result-heading" className="sr-only">Screening Results</h2>
           <IndividualReport report={result.report} markdown={result.reportMarkdown} expectedModule="academic_anxiety" />
-          <button className="button button--outline screening-results__retake" type="button" onClick={retakeScreening}>Retake Screening</button>
+          <button className="button button--outline screening-results__retake" type="button" onClick={retakeScreening}><span aria-hidden="true">🔄</span> Retake Assessment</button>
         </section>
       )}
     </main>

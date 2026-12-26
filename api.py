@@ -205,6 +205,9 @@ def submit_depression_assessment(payload: DepressionAssessmentRequest):
     return {
         "status": "received",
         "message": "Your responses were received.",
+        "bands": {"depression": assessment_result["questionnaire_results"]["PHQ-9"]["severity"],
+                  "anxiety": assessment_result["questionnaire_results"]["GAD-7"]["severity"]}
+                 if report["status"] == "complete" else None,
         "report": report,
         "report_markdown": report_markdown,
     }

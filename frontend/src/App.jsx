@@ -1,3 +1,7 @@
+import Start from './components/Start.jsx';
+import Support from './pages/Support.jsx';
+import Music from './components/Music.jsx';
+import './music.css';
 import { useEffect, useState } from 'react';
 import Navbar from './components/Navbar.jsx';
 import Footer from './components/Footer.jsx';
@@ -26,8 +30,8 @@ export default function App() {
   const isHome = path === '/';
 
   useEffect(() => {
-    if (isHome && window.location.hash) {
-      requestAnimationFrame(() => document.querySelector(window.location.hash)?.scrollIntoView());
+    if (window.location.hash) {
+      requestAnimationFrame(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView());
     } else if (!isHome) {
       window.scrollTo(0, 0);
     }
@@ -36,7 +40,9 @@ export default function App() {
   return (
     <>
       <Navbar />
-      {isHome ? (
+      <div className="petal-edge" aria-hidden="true"><i>🌸</i><i>✨</i><i>🦋</i><i>💗</i></div>
+      <Start key={path} slug={slug}>
+      {path === '/music' ? <Music /> : path === '/support' ? <Support /> : isHome ? (
         <HomePage />
       ) : path === '/depression' ? (
         <DepressionAssessment />
@@ -51,6 +57,7 @@ export default function App() {
       ) : (
         <ModulePlaceholder slug={slug} />
       )}
+      </Start>
       <Footer />
     </>
   );

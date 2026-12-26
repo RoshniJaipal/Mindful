@@ -7,6 +7,9 @@ from contextlib import asynccontextmanager
 import math
 import sys
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
@@ -159,10 +162,12 @@ def analyze_eeg(
     except HTTPException:
         raise
 
-    except Exception:
+    except Exception as error:
+        # Exception messages can contain uploaded data or local paths.
+        logger.error("EEG analysis failed error_type=%s", type(error).__name__)
         raise HTTPException(
             status_code=500,
-            detail="EEG image analysis failed."
+            detail="EEG analysis failed. Please check the image and calibration or try again later."
         ) from None
 
     finally:

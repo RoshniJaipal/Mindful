@@ -9,7 +9,7 @@ Welcome! This repository contains a React website and Python API for a student m
 - **Bipolar**: an experimental classifier based on a small dataset. Its category cannot confirm or rule out a condition.
 - **Schizophrenia**: experimental research-text classification and a separate EEG image workflow. Neither is a diagnosis.
 - **All-in-One**: combines text classification, PHQ-9, GAD-7, bipolar answers, and optional report context as separate outputs. It excludes EEG and academic Anxiety.
-- **Reports**: local RAG retrieval and report validation. Eligible adult All-in-One reports require an accepted Gemini report; the API errors if Gemini is unavailable rather than substituting a local narrative. Individual assessments retain deterministic local reports and can optionally add external narrative after explicit consent, self-reported adult age, provider configuration, and output validation.
+- **Reports**: local RAG retrieval and report validation. The All-in-One report uses local guidance unless an eligible adult opts in and a complete Gemini narrative passes validation. Individual assessments retain deterministic local reports and can optionally add external narrative after explicit consent, self-reported adult age, provider configuration, and output validation.
 
 ## First run
 
@@ -35,6 +35,6 @@ Local model files are loaded by their module. The All-in-One text classifier has
 
 ## When something fails
 
-Check the explicit Python executable and working directory, confirm model and RAG resources were extracted at expected paths, and use the documented dependency environment. If Gemini is quota-limited or unavailable, All-in-One should error; it must not produce a local substitute. Individual reports may remain local with the actual mode disclosed. Never “fix” a failure by weakening validation or removing a safety gate.
+Check the explicit Python executable and working directory, confirm model and RAG resources were extracted at expected paths, and use the documented dependency environment. If Gemini fails, All-in-One must retain the local report, safety information and a clear generation label. Individual reports may remain local with the actual mode disclosed. Never “fix” a failure by weakening validation or removing a safety gate.
 
 Use [HANDOVER_CHECKLIST.md](HANDOVER_CHECKLIST.md) before a demonstration or code change.

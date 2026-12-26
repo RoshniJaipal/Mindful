@@ -190,10 +190,19 @@ def submit_unified_assessment(payload: UnifiedFullAssessmentRequest):
                 status_code=403,
                 detail="Explicit consent is required to generate the All-in-One AI report for an eligible adult.",
             ) from None
-        raise HTTPException(
-            status_code=503,
-            detail="Unable to generate your AI report at this time. Please try again.",
-        ) from None
+        from fastapi.responses import JSONResponse
+        detail = "Unable to generate your AI report at this time. Please try again."
+        if error.reason == "provider_quota_error":
+            detail = ("Gemini's report-generation quota is currently unavailable. "
+                      "No All-in-One report was generated; please try again after quota is restored.")
+        reason = error.reason if error.reason in {
+            "validation_failed", "provider_unavailable", "provider_auth_error", "not_configured",
+            "invalid_request", "permission_denied", "provider_service_error", "provider_timeout",
+            "model_unavailable", "provider_quota_error", "provider_incomplete", "provider_empty",
+            "provider_refusal", "provider_http_error", "setup_failed", "provider_error",
+        } else "provider_error"
+        return JSONResponse(status_code=503, content={"detail": detail, "safety": error.safety, "reason": reason},
+                            headers={"Cache-Control": "no-store"})
     except InvalidCombinedAssessmentError as error:
         logger.info(
             "unified submission rejected during component validation (error_type=%s)",

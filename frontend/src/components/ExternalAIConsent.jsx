@@ -37,7 +37,7 @@ export default function ExternalAIConsent({ ageGroup, checked, onChange, disable
   }, []);
 
   const adult = ADULT_AGE_GROUPS.has(ageGroup);
-  const llmOnly = mode === 'unified';
+  const combined = mode === 'unified';
   const service = PROVIDERS[provider];
   const ageInputId = mode === 'depression' ? 'context-age_group'
     : mode === 'unified' ? 'unified-context-age_group' : 'report-age-group';
@@ -46,15 +46,13 @@ export default function ExternalAIConsent({ ageGroup, checked, onChange, disable
     : mode === 'unified'
       ? 'If you opt in, the external service receives the questionnaire severity interpretations and endorsed symptom names and response frequencies (excluding the PHQ-9 question 9 response), the experimental multiclass and schizophrenia-text labels, locally recognized themes from your text, and selected report-context choices about current status, sleep, stress, physical activity, and emotional support. Relevant excerpts retrieved from the local evidence library are also included. It does not receive your name, age group, raw totals or answers, raw submitted text, EEG images or results, tobacco/nicotine or alcohol answers, classifier confidence values, or a follow-up flag.'
       : 'If you opt in, the external service receives the questionnaire severity interpretations and endorsed symptom names and response frequencies (excluding the PHQ-9 question 9 response), and selected report-context choices about current status, sleep, stress, physical activity, and emotional support. Relevant excerpts retrieved from the local evidence library are also included. It does not receive your name, age group, raw totals or answers, submitted free text, tobacco/nicotine or alcohol answers, classifier confidence values, or a follow-up flag.';
+  const available = Boolean(service && (!combined || provider === 'gemini'));
   const gateMessage = !adult
-    ? <>{llmOnly ? 'A Gemini report is available only for an eligible adult age group. No report will be generated for other age selections.' : 'Select an eligible adult age group above to enable the optional consent checkbox. If you select Under 18 or Prefer not to say, your report will be generated locally.'} <a href={`#${ageInputId}`} onClick={() => document.getElementById(ageInputId)?.focus()}>Go to age group</a>.</>
-      : !configLoaded
-      ? 'Checking whether an external AI service is available. Your answers will not be sent unless you actively opt in.'
-      : configFailed
-        ? llmOnly ? 'Gemini availability could not be confirmed. The assessment report will not be generated unless Gemini is available.' : 'The server’s provider configuration could not be checked. Your screening will still run. If you opt in and a provider is configured when you submit, the disclosed information may be sent to it; otherwise the report will be local.'
-      : !service
-      ? llmOnly ? 'Gemini is not configured on this server. The All-in-One report cannot be generated.' : 'External AI report generation is not configured on this server. Your screening will still run and produce a local report. No external request will be made for this submission.'
-        : '';
+    ? <>External AI is available only to adults who select an eligible age group. Local safety guidance remains available. <a href={`#${ageInputId}`} onClick={() => document.getElementById(ageInputId)?.focus()}>Go to age group</a>.</>
+    : !configLoaded ? 'Checking AI availability…'
+    : configFailed ? 'AI availability could not be confirmed. You can continue with a locally generated report.'
+    : !available ? 'External AI is not configured on this server. No external request will be made for this submission. You can continue with a locally generated report.'
+    : 'Consent is optional. Leave this unchecked for a local report. AI drafts are checked automatically, not by a person.';
 
   return <fieldset className="assessment-consent" disabled={disabled}>
     <legend>Optional external AI report generation</legend>
@@ -67,8 +65,9 @@ export default function ExternalAIConsent({ ageGroup, checked, onChange, disable
       </select>
     </label>}
     <p>
-      This optional choice is for adults only. {dataDisclosure} The report generator uses this information to draft the complete narrative. Adult eligibility is based on the age group you self-report; it is not independently verified. A direct API caller could submit an adult age group and consent value, so this prototype does not provide verified adult-only processing. The age group is used only by this application and is not sent to the provider. The provider processes this prompt; {service ? <>review <a href={service.terms} target="_blank" rel="noreferrer">{service.name}'s data terms</a> before opting in.</> : 'the provider depends on this server’s configuration.'} Scoring, predictions, and safety handling stay in the existing application logic.
+      This optional choice is for adults only. {dataDisclosure} It drafts the report narrative. {service?.name === 'Google Gemini' && 'If a draft fails automatic checks, Gemini may receive the same information once more to correct it.'} Adult eligibility is based on the age group you self-report; it is not independently verified. A direct API caller could submit an adult age group and consent value, so this prototype does not provide verified adult-only processing. The age group is used only by this application and is not sent to the provider. The provider processes this prompt; {service ? <>review <a href={service.terms} target="_blank" rel="noreferrer">{service.name}'s data terms</a> before opting in.</> : 'the provider depends on this server’s configuration.'} Scoring, predictions, and safety handling stay in the existing application logic.
     </p>
+    <fieldset className="ai-choice" disabled={!available}>
     <label className="assessment-consent__choice">
       <input type="checkbox" checked={checked} disabled={!adult}
         onChange={event => onChange(event.target.checked)} />
@@ -76,12 +75,9 @@ export default function ExternalAIConsent({ ageGroup, checked, onChange, disable
         ? 'I consent to sending the assessment information described above to an external AI service to generate a personalized narrative report.'
         : 'If an external AI service is configured for this submission, I consent to sending the assessment information described above to generate a personalized narrative report.'}
     </label>
+    </fieldset>
     <p className="assessment-consent__note" role="note">
-      {gateMessage || (llmOnly
-        ? 'Consent is optional. Without consent, the assessment report will not be generated. Gemini-generated content is checked automatically, not by a person.'
-        : 'Consent is optional. If you leave this unchecked, you will still receive the locally generated report. Any external AI narrative is checked automatically, not by a person.')}
+      {gateMessage}
     </p>
-    {!llmOnly && !adult && configLoaded && !configFailed && !service &&
-      <p className="assessment-consent__note">External AI is not configured on this server. Reports will be generated locally.</p>}
   </fieldset>;
 }

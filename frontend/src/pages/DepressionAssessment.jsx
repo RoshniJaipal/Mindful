@@ -1,3 +1,6 @@
+import { ResultTiles } from '../components/Wellbeing.jsx';
+import QuestionSteps, { Preparing } from '../components/QuestionSteps.jsx';
+import AssessmentProgress from '../components/AssessmentProgress.jsx';
 import { useRef, useState } from 'react';
 import { Link } from '../components/SiteLink.jsx';
 import AssessmentReport from '../components/AssessmentReport.jsx';
@@ -104,16 +107,18 @@ export default function DepressionAssessment() {
 
   let questionNumber = 0;
   return (
-    <main className="assessment-page container">
+    <main data-theme="depression" className="assessment-page container">
       <Link className="text-classifier-back" to="/">← Back to home</Link>
       {!submitted && <header className="assessment-heading">
-        <p className="eyebrow">A THOUGHTFUL SPACE TO CHECK IN</p>
-        <h1>Depression Screening</h1>
-        <p className="screening-quote">“You don't have to be okay all the time. Give yourself the same kindness you give others.”</p>
+        <p className="eyebrow">Personal check-in</p>
+        <h1 tabIndex={-1}>Depression Screening</h1>
         <p>This is a screening tool, not a diagnosis.</p>
       </header>}
 
-      {!submitted && <form className="assessment-form" onSubmit={handleSubmit}>
+      {!submitted && <form className="assessment-form" onSubmit={handleSubmit} aria-busy={isSubmitting}>
+        <AssessmentProgress answers={[...phq9Responses, ...gad7Responses, ...CONTEXT_QUESTIONS.map(q => contextAnswers[q.key])]} />
+        <Preparing busy={isSubmitting} />
+        <QuestionSteps busy={isSubmitting} answers={[...phq9Responses, ...gad7Responses, ...CONTEXT_QUESTIONS.map(q => contextAnswers[q.key])]}>
         {PHQ9_QUESTIONS.map((question, index) => {
           questionNumber += 1;
           return (
@@ -168,14 +173,15 @@ export default function DepressionAssessment() {
           </button>
           <span className="assessment-submit-note">Your answers are used for this assessment only.</span>
         </div>
+        </QuestionSteps>
       </form>}
 
       {error && <p className="assessment-message assessment-message--error" role="alert">{error}</p>}
       {submitted && results && (
         <section className="screening-results" aria-label="Depression screening results">
-          <AssessmentReport report={results.report} mode="individual_depression" title="Depression Screening Report" />
+          <AssessmentReport report={results.report} mode="individual_depression" title="Depression Screening Report" beforeNarrative={<ResultTiles bands={results.bands} phq={phq9Responses} gad={gad7Responses} />} />
           <ReportDownload markdown={results.reportMarkdown} />
-          <button className="button button--outline screening-results__retake" type="button" onClick={retakeScreening}>Retake Screening</button>
+          <button className="button button--outline screening-results__retake" type="button" onClick={retakeScreening}><span aria-hidden="true">🔄</span> Retake Assessment</button>
         </section>
       )}
     </main>

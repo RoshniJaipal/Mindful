@@ -1,3 +1,5 @@
+import QuestionSteps, { Preparing } from '../components/QuestionSteps.jsx';
+import AssessmentProgress from '../components/AssessmentProgress.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '../components/SiteLink.jsx';
 import IndividualReport from '../components/IndividualReport.jsx';
@@ -81,12 +83,11 @@ export default function BipolarAssessment() {
   }
 
   return (
-    <main className="bipolar-page assessment-page text-classifier-page container">
+    <main data-theme="bipolar" className="bipolar-page assessment-page text-classifier-page container">
       <Link className="text-classifier-back" to="/">← Back to home</Link>
       {!result && <header className="assessment-heading">
-        <p className="eyebrow">A THOUGHTFUL SPACE TO CHECK IN</p>
-        <h1>Bipolar Disorder Screening</h1>
-        <p className="screening-quote">“Understanding yourself is a journey, not a label.”</p>
+        <p className="eyebrow">Personal check-in</p>
+        <h1 tabIndex={-1}>Bipolar Disorder Screening</h1>
       </header>}
 
       <div className="text-classifier-layout">
@@ -96,6 +97,9 @@ export default function BipolarAssessment() {
           </aside>}
 
           {!result && <form className="assessment-form bipolar-form" onSubmit={handleSubmit} noValidate aria-busy={isAnalyzing}>
+        <AssessmentProgress answers={BIPOLAR_QUESTIONS.map(q => answers[q.key])} />
+        <Preparing busy={isAnalyzing} />
+        <QuestionSteps busy={isAnalyzing} answers={BIPOLAR_QUESTIONS.map(q => answers[q.key])}>
             {BIPOLAR_QUESTIONS.map((question, index) => {
               const numeric = !question.choices;
               const options = question.choices
@@ -137,14 +141,15 @@ export default function BipolarAssessment() {
               </button>
               <span className="assessment-submit-note">Responses are used for this request only.</span>
             </div>
-          </form>}
+            </QuestionSteps>
+      </form>}
 
           {error && <div className="assessment-message assessment-message--error" role="alert"><p>{error.message}</p></div>}
 
           {result && <section className="screening-results" aria-labelledby="bipolar-result-heading" ref={resultPanel} tabIndex={-1}>
             <h2 id="bipolar-result-heading" className="sr-only">Screening Results</h2>
             <IndividualReport report={result.report} markdown={result.reportMarkdown} expectedModule="bipolar" />
-            <button className="button button--outline screening-results__retake" type="button" onClick={retakeScreening}>Retake Screening</button>
+            <button className="button button--outline screening-results__retake" type="button" onClick={retakeScreening}><span aria-hidden="true">🔄</span> Retake Assessment</button>
           </section>}
         </div>
 

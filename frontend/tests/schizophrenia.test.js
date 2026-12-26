@@ -26,7 +26,7 @@ test('keeps the text form visible above the inline result and resets it on retak
   assert.doesNotMatch(page, /IndividualContextForm/);
   assert.match(page, /type="submit" disabled=\{busy \|\| Boolean\(textError\)\}/);
   assert.equal((page.match(/expectedModule="schizophrenia_(?:text|eeg)" printOnly/g) || []).length, 2);
-  assert.match(page, /Retake Screening/);
+  assert.match(page, /Retake Assessment/);
   assert.match(page, /body\.append\('external_llm_consent', 'false'\)/);
   assert.match(page, /<EegReportDetails result=\{eegState\.value\}/);
 });

@@ -8,7 +8,7 @@ export async function printReportElement(element) {
   printRoot.id = PRINT_ROOT_ID;
   const copy = element.cloneNode(true);
   copy.classList.remove('is-printing-report');
-  const brand = copy.querySelector('.assessment-report__print-brand');
+  const brand = copy.querySelector(':scope > .assessment-report__print-brand');
   if (brand) {
     printRoot.classList.add('mindful-print-all-in-one');
     brand.after(copy.querySelector('h2'));

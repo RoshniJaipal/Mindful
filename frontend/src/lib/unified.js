@@ -20,6 +20,8 @@ const BIPOLAR_CATEGORIES = ['Bipolar Type 1', 'Bipolar Type 2', 'No Bipolar Indi
 const SCHIZOPHRENIA_CATEGORIES = ['general_community', 'schizophrenia_community'];
 const ADULT_AGE_GROUPS = new Set(['18–24', '25–34', '35–44', '45 and above']);
 
+import { reportFailure, canRetryReport } from './reportFailure.js';
+
 const SAFE_ERRORS = {
   validation: 'Enter text of up to 4,000 characters before analyzing.',
   unavailable: 'The unified screening service is unavailable right now. Please try again later.',
@@ -35,7 +37,7 @@ export function isEligibleAdultAgeGroup(ageGroup) {
 }
 
 export function canSubmitUnifiedAssessment({ complete, ageGroup, consent, busy = false }) {
-  return complete && !busy && (!isEligibleAdultAgeGroup(ageGroup) || consent === true);
+  return complete && !busy;
 }
 
 export function countUnifiedWords(text) {
@@ -119,7 +121,7 @@ export function unifiedReportRows(result) {
     ['Multiclass MentalBERT', text.unclear ? text.title : UNIFIED_LABEL_TITLES[text.label]],
     ['PHQ-9', questionnaires['PHQ-9'].severity],
     ['GAD-7', questionnaires['GAD-7'].severity],
-    ['Academic Anxiety', 'Not performed'],
+    ['Academic Anxiety', result.academic?.category ?? (result.academicFailed ? 'Unavailable' : 'Not performed')],
     ['Bipolar', BIPOLAR_CATEGORY_COPY[result.bipolar.category]],
     ['Schizophrenia text', CLASSIFICATION_COPY[result.schizophrenia_text.category]],
   ];
@@ -175,11 +177,20 @@ export async function submitUnifiedAssessment(payload, { signal } = {}) {
   if ([502, 503, 504].includes(response.status)) {
     console.error(`[Mindful] POST /api/unified/submit returned HTTP ${response.status}.`);
     let detail = '';
+    let safety, reason;
     try {
       const body = await response.json();
-      if (body?.detail === SAFE_ERRORS.aiReport || body?.detail === SAFE_ERRORS.aiQuota) detail = body.detail;
+      safety = body?.safety;
+      reason = body?.reason;
+      detail = reportFailure(reason) || "";
+      if (!detail && (body?.detail === SAFE_ERRORS.aiReport || body?.detail === SAFE_ERRORS.aiQuota)) detail = body.detail;
     } catch { /* Keep the safe generic message for unexpected error bodies. */ }
     const error = new Error(detail || SAFE_ERRORS.unavailable);
+    error.retryable = canRetryReport(reason);
+    if (typeof safety?.message === 'string' && Array.isArray(safety.helplines) &&
+        safety.helplines.every(item => typeof item?.name === 'string' && typeof item?.number === 'string')) {
+      error.safety = safety;
+    }
     error.kind = 'unavailable';
     throw error;
   }

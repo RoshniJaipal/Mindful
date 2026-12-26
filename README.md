@@ -30,7 +30,9 @@ cd ..
 
 Create a local `.env` by copying `.env.example`; then set your own Gemini API key. `.env` is ignored by Git. The backend reads supported values from `.env` without logging them. Process environment variables take precedence. Never place a real key in the example file, source code, frontend, or a shared archive.
 
-The All-in-One report requires an accepted Gemini-generated report for eligible adults who explicitly opt in. It does not substitute a local narrative if Gemini is unavailable, quota-limited, or its output fails validation. The Gemini API quota was reported exhausted at handover time; no new live request was made during release preparation. Individual assessment pages retain deterministic local report behavior and can optionally add accepted external narrative when consent, self-reported adult age, and provider configuration gates pass. A failed individual external request leaves the local report available and is disclosed as an attempted request.
+All-in-One builds a rule-based report first. Eligible adults may opt in to Gemini assistance. If credentials are missing, Gemini fails or a complete draft cannot be validated, the report retains local guidance. Age-based support-only rules still apply. PDFs are created in the browser. No API key is requested from screening users.
+
+The API uses the official google-genai SDK. Set LLM_PROVIDER=gemini, GEMINI_MODEL=gemini-3.6-flash and a valid server-only GEMINI_API_KEY in the backend environment. Restart the API after configuration changes. Run python verify_external_report.py --check-model to check metadata without generating a report. Availability and quota depend on the configured account.
 
 ## Start the application
 

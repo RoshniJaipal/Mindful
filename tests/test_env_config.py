@@ -11,6 +11,7 @@ def test_loads_supported_project_settings_without_overwriting_environment(tmp_pa
         encoding="utf-8",
     )
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "from-process")
 
     load_project_env(env_file)

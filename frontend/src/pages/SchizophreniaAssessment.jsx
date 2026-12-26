@@ -1,3 +1,7 @@
+import { Greeting, Closing } from '../components/Wellbeing.jsx';
+import QuestionSteps, { Preparing } from '../components/QuestionSteps.jsx';
+import ReportDownload from '../components/ReportDownload.jsx';
+import AssessmentProgress from '../components/AssessmentProgress.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '../components/SiteLink.jsx';
 import IndividualReport from '../components/IndividualReport.jsx';
@@ -30,13 +34,19 @@ async function analyzeEEG(files, settings, signal) {
   files.forEach(file => body.append('files', file, 'page' + (file.name.match(/\.(png|jpe?g)$/i)?.[0] || '.png')));
   Object.entries(settings).forEach(([key, value]) => body.append(key, value));
   body.append('external_llm_consent', 'false');
-  const response = await fetch('/api/schizophrenia/eeg/analyze', {
-    method: 'POST', body, signal, cache: 'no-store',
-  });
+  let response;
+  try {
+    response = await fetch('/api/schizophrenia/eeg/analyze', {
+      method: 'POST', body, signal, cache: 'no-store',
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error('EEG service is unavailable. Please try again later.');
+  }
   if (!response.ok) {
     let detail;
     try { detail = (await response.json()).detail; } catch {}
-    throw new Error(typeof detail === 'string' ? detail : `EEG service unavailable (HTTP ${response.status}).`);
+    throw new Error(typeof detail === 'string' ? detail : `EEG service unavailable (HTTP ${response.status}). Please try again later.`);
   }
   const result = await response.json();
   if (!result || !Object.hasOwn(EEG_LABELS, result.result)) throw new Error('Unexpected EEG response.');
@@ -75,6 +85,7 @@ function EegReportDetails({ result }) {
 }
 
 export default function SchizophreniaAssessment() {
+  const [restart, setRestart] = useState(0);
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]);
   const [settings, setSettings] = useState({ ...EMPTY_SETTINGS });
@@ -138,6 +149,7 @@ export default function SchizophreniaAssessment() {
   }
 
   function reset() {
+    setRestart(n=>n+1);
     setText('');
     setFiles([]);
     setSettings({ ...EMPTY_SETTINGS });
@@ -207,20 +219,21 @@ export default function SchizophreniaAssessment() {
 
   const showResults = textState || eegState;
   return (
-    <main className="assessment-page text-classifier-page container schizophrenia-dual">
+    <main data-theme="schizophrenia" className="assessment-page text-classifier-page container schizophrenia-dual">
       <Link className="text-classifier-back" to="/">← Back to home</Link>
       <header className="assessment-heading">
-        <p className="eyebrow">A THOUGHTFUL SPACE TO CHECK IN</p>
-        <h1>Schizophrenia-related Screening</h1>
-        <p className="screening-quote">“Your experiences deserve to be heard with care and understanding.”</p>
+        <p className="eyebrow">Personal check-in</p>
+        <h1 tabIndex={-1}>Schizophrenia-related Screening</h1>
       </header>
 
       <aside className="text-classifier-notice">
         <p>These experimental research classifiers cannot establish or rule out schizophrenia. They are not a clinical assessment or diagnosis. For concerns, speak with a qualified mental-health professional.</p>
       </aside>
 
-      <form onSubmit={handleSubmit} noValidate aria-busy={busy}>
-        <div className="schizo-input-grid">
+      <form onSubmit={handleSubmit} hidden={!busy && textState?.status === 'done' && (!eegState || eegState.status === 'done')} noValidate aria-busy={busy}>
+        <AssessmentProgress answers={Array.from({ length: MIN_TEXT_WORDS }, (_, i) => i < wordCount)} label="Minimum passage length in words" />
+        <Preparing busy={busy} />
+        <QuestionSteps key={restart} busy={busy} answers={[!textError]}>
           <section className="assessment-form text-classifier-form schizo-card">
             <div className="schizo-card-top"><span className="schizo-step">01</span><span className="schizo-tag">Required</span></div>
             <h2>Text Screening</h2>
@@ -292,9 +305,8 @@ export default function SchizophreniaAssessment() {
             </>}
             <p className="schizo-model">EEG Waveform Model V2 · Research prototype</p>
           </section>
-        </div>
 
-        <ExternalAIConsent individual hasPersonalContext={false} mode="individual" ageGroup={ageGroup}
+        <ExternalAIConsent individual mode="individual" hasPersonalContext={false} ageGroup={ageGroup}
           onAgeGroupChange={value => { setAgeGroup(value || ''); setExternalAIConsent(false); clearResults(); }}
           checked={externalAIConsent} onChange={setExternalAIConsent} disabled={busy} />
         <div className="text-classifier-privacy schizo-privacy">
@@ -308,10 +320,13 @@ export default function SchizophreniaAssessment() {
           </button>
           <button className="button button--outline" type="button" disabled={busy} onClick={reset}>Clear all</button>
         </div>
+        </QuestionSteps>
       </form>
 
       {showResults && <section className="screening-results" ref={results} aria-labelledby="schizo-results-heading">
         <h2 id="schizo-results-heading">Screening Results</h2>
+        <div className="assessment-report">
+        {!busy && textState?.status === "done" && <Greeting />}
         <div className={`schizo-result-grid${eegState ? ' has-eeg' : ''}`}>
           {textState && <article className="screening-result-card" aria-live="polite">
             <h3>Text Analysis Result</h3>
@@ -331,7 +346,10 @@ export default function SchizophreniaAssessment() {
           </article>}
         </div>
         <p className="screening-results__disclaimer">These results are independent research outputs, not a combined diagnosis. Consult a qualified mental-health professional for health concerns.</p>
-        <button className="button button--outline screening-results__retake" type="button" onClick={reset} disabled={busy}>Retake Screening</button>
+        {!busy && textState?.status === "done" && <Closing />}
+        </div>
+        {!busy && (textState?.status === 'done' || eegState?.status === 'done') && <ReportDownload />}
+        <button className="button button--outline screening-results__retake" type="button" onClick={reset} disabled={busy}><span aria-hidden="true">🔄</span> Retake Assessment</button>
       </section>}
     </main>
   );

@@ -33,7 +33,7 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-Set `GEMINI_API_KEY` to the recipient's own key. Keep it only in `.env`; Git ignores that file. The main API loads supported settings from `.env` at startup; process environment variables take precedence. Do not print the key or put it in frontend files. The template selects `gemini-3.5-flash`. At handover, quota was exhausted, so live generation may fail until access/quota is available. All-in-One returns an error when required Gemini generation fails; it does not substitute a local narrative. Individual modules retain deterministic local reports.
+Set `GEMINI_API_KEY` to the recipient's own key. Keep it only in `.env`; Git ignores that file. The main API loads supported settings from `.env` at startup; process environment variables take precedence. Do not print the key or put it in frontend files. The template uses Gemini 3.6 Flash. The backend builds the local report first and retains it if optional AI assistance is unavailable or fails validation.
 
 ## 4. Frontend dependencies
 
@@ -80,7 +80,7 @@ cd frontend
 npm run dev
 ```
 
-Open the URL Vite prints. Restart the backend after changing `.env`. Adult All-in-One report generation requires available Gemini quota plus explicit consent and eligible self-reported age.
+Open the URL Vite prints. Restart the backend after changing `.env`. Gemini assistance requires available quota, explicit consent and an eligible adult age. Users do not need a key to get local guidance.
 
 ## 7. Tests
 

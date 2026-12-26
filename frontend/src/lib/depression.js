@@ -10,6 +10,8 @@ export function parseDepressionReport(payload) {
   return {
     report: parsePublicReport(payload.report, 'individual_depression'),
     reportMarkdown: payload.report_markdown,
+    ...(payload.bands && ['depression','anxiety'].every(key=>typeof payload.bands[key] === 'string')
+      ? {bands:{'PHQ-9':payload.bands.depression,'GAD-7':payload.bands.anxiety}} : {}),
   };
 }
 

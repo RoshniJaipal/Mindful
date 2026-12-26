@@ -16,7 +16,7 @@ if str(_ENGINE_DIRECTORY) not in sys.path:
 # the package's existing import order and avoids a circular import via render.py.
 import mh_report.generation  # noqa: E402,F401
 from mh_report.generation import make_client  # noqa: E402
-from mh_report.generation.llm import GeminiClient, LLMError  # noqa: E402
+from mh_report.generation.llm import GeminiClient, LLMError, gemini_config_error  # noqa: E402
 from mh_report.knowledge.retrieval import Retriever  # noqa: E402
 from mh_report.public import find_numbers  # noqa: E402
 from mh_report.public import PublicReport  # noqa: E402
@@ -32,6 +32,16 @@ class ReportGenerationError(RuntimeError):
         super().__init__(reason)
         self.reason = reason
         self.validation_code = validation_code
+        self.safety = None
+
+
+def configure_gemini_report(llm, *, strict=False):
+    """Reserve time for local fallback within the browser's submission timeout."""
+    llm.max_attempts = 1
+    llm.retry_validation = True
+    llm.timeout = min(llm.timeout, 60 if strict else 45)
+    if llm.model in {"gemini-3.5-flash", "gemini-3.6-flash"}:
+        llm.thinking_level = "low"
 
 
 def get_llm_provider():
@@ -43,7 +53,10 @@ def get_llm_provider():
 def get_llm_configuration():
     """Expose provider name and key readiness, never the key itself."""
     provider = get_llm_provider()
-    key_name = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY",
+    if provider == "gemini":
+        issue = gemini_config_error(os.getenv("GEMINI_API_KEY"), GeminiClient().model)
+        return {"provider": provider, "enabled": issue is None, **({"reason": issue} if issue else {})}
+    key_name = {"groq": "GROQ_API_KEY",
                 "openai": "OPENAI_API_KEY"}.get(provider)
     return {"provider": provider, "enabled": bool(key_name and os.environ.get(key_name, "").strip())}
 
@@ -87,13 +100,7 @@ def build_screening_report(
     known-adult and explicit-consent gate before any external call; deterministic
     safety remains independent of generated text.
     """
-    strict_llm = report_mode == "all_in_one"
-    if strict_llm:
-        age_group = context_answers.get("age_group")
-        eligible_adult = age_group in {"18–24", "25–34", "35–44", "45 and above"}
-        if eligible_adult and external_llm_consent is not True:
-            raise ReportGenerationError("consent_required")
-
+    combined = report_mode == "all_in_one"
     payload = {
         "report_mode": report_mode,
         "data_origin": "real",
@@ -116,7 +123,7 @@ def build_screening_report(
         retrieval_mode="bm25",
     )
     public_data = report.model_dump(mode="json")
-    if strict_llm and public_data["status"] == "not_available":
+    if combined and public_data["status"] == "not_available":
         # Keep the report engine's under-18 support-only response. No external
         # request or interpreted report is produced for an ineligible age.
         return public_data
@@ -131,24 +138,26 @@ def build_screening_report(
         public_data["combined_narrative"] = True
     age_group = context_answers.get("age_group")
     known_adult = age_group in {"18–24", "25–34", "35–44", "45 and above"}
-    logger.info("external report gate mode=%s consent=%s eligible_age=%s provider=%s configured=%s",
-                report_mode, bool(external_llm_consent), known_adult,
-                get_llm_configuration()["provider"], get_llm_configuration()["enabled"])
-    if external_llm_consent and known_adult and public_data["status"] == "complete":
+    if external_llm_consent is True and known_adult and public_data["status"] == "complete":
         config = get_llm_configuration()
-        if not config["enabled"] or (strict_llm and config["provider"] != "gemini"):
-            public_data["external_fallback_reason"] = "not_configured"
-            return _all_in_one_ai_unavailable(public_data) if strict_llm else public_data
+        if not config["enabled"] or (combined and config["provider"] != "gemini"):
+            public_data["external_fallback_reason"] = config.get("reason", "not_configured")
+            return PublicReport.model_validate(public_data).model_dump(mode="json")
         try:
             llm = make_client()
         except LLMError as error:
             logger.warning("external narrative provider unavailable (error_type=%s)", type(error).__name__)
             public_data["external_fallback_reason"] = "setup_failed"
             llm = None
-        if strict_llm and isinstance(llm, GeminiClient):
-            llm.timeout = min(llm.timeout, 90)
-            llm.max_attempts = 1
-            llm.retry_validation = False
+        if isinstance(llm, GeminiClient):
+            configure_gemini_report(llm, strict=combined)
+            if not combined:
+                from mh_report.generation.llm import _full_report_schema
+                schema = _full_report_schema()
+                sections = schema["properties"]["sections"]
+                sections.update(minItems=7, maxItems=7)
+                sections["items"]["properties"]["claims"]["maxItems"] = 3
+                llm.individual_response_schema = schema
         if llm is not None and llm.external:
             try:
                 from mh_report.generation.full_report import FullNarrativeError, generate_full_report
@@ -184,7 +193,7 @@ def build_screening_report(
                     "experimental_categories": experimental_outputs or {},
                     "limitations": list(public_data["limitations"]),
                 }
-                if strict_llm:
+                if combined:
                     facts["self_reported_text_themes"] = broader_reported_themes(submitted_text)
                     # Send only the text classifications, with no raw text, scores or EEG data.
                     facts["experimental_categories"] = {
@@ -195,19 +204,25 @@ def build_screening_report(
                     generated = generate_full_report(
                         public_data, module=report_mode, assessment_facts=facts,
                         context_answers=context_for_llm, retriever=retriever, llm=llm,
-                        require_all_sections=strict_llm,
+                        require_all_sections=combined,
                     )
-                    if strict_llm and (
+                    if combined and (
                         generated.get("narrative_provider") != "gemini"
                         or generated.get("generation_mode") not in {
                             "external_gemini_only", "local_with_external_ai_narrative",
                         }
-                        or not generated.get("ai_section_numbers")
+                        or generated.get("ai_section_numbers") != list(range(1, 8))
                     ):
                         raise FullNarrativeError(
                             request_attempted=generated.get("external_request_attempted", False),
                             reason=generated.get("external_fallback_reason") or "validation_failed",
                         )
+                    if not combined and isinstance(llm, GeminiClient) and generated.get("generation_mode") == "local_with_external_ai_narrative":
+                        generated["narrative_provider"] = "gemini"
+                    if report_mode == "individual_depression" and generated.get("generation_mode") == "local_only":
+                        generated["external_fallback_reason"] = generated.get("external_fallback_reason") or "validation_failed"
+                        logger.warning("depression Gemini draft not accepted reason=%s",
+                                       generated["external_fallback_reason"])
                     public_data = generated
                     logger.info("external report finished mode=%s fallback=%s",
                                 public_data.get("generation_mode"), public_data.get("external_fallback_reason"))
@@ -224,11 +239,8 @@ def build_screening_report(
                 logger.warning("external narrative setup failed (error_type=%s)", type(error).__name__)
                 public_data["external_fallback_reason"] = "setup_failed"
 
-    if strict_llm and public_data["generation_mode"] == "local_only":
-        return _all_in_one_ai_unavailable(public_data)
-
-    if strict_llm:
-        # Keep the chosen validated or local layout and the deterministic safety block.
+    if combined and public_data["generation_mode"] != "local_only":
+        # Keep the validated Gemini layout and the deterministic safety block.
         public_data["overview"] = []
         public_data["patterns"] = []
         public_data["next_steps"] = []
@@ -249,20 +261,6 @@ def build_screening_report(
     if find_numbers(public_data):
         raise RuntimeError("The public report did not pass score-free validation.")
     return public_data
-
-
-def _all_in_one_ai_unavailable(report):
-    reason = report.get("external_fallback_reason")
-    message = "AI report unavailable. Your screening results and safety guidance are shown in this report."
-    if reason == "provider_quota_error":
-        message = "AI report unavailable. Gemini reported a quota or rate limit. Your screening results and safety guidance are shown in this report."
-    report["external_fallback_reason"] = {
-        "provider_quota_error": "provider_http_error",
-        "provider_auth_error": "provider_http_error",
-        "model_unavailable": "provider_http_error",
-    }.get(reason, reason or "setup_failed")
-    report["layout"][0]["claims"].insert(0, {"text": message, "sources": []})
-    return PublicReport.model_validate(report).model_dump(mode="json")
 
 
 def _add_reported_experiences(report, themes):
@@ -468,9 +466,11 @@ def _render_user_markdown(report, supplemental_summary=None):
         lines.extend(["*This report was generated locally. A request containing the limited summary was attempted after consent; the provider may have received it, but no AI-written notes were included.*", ""])
     else:
         lines.extend(["*This report was generated locally. No external AI service was contacted.*", ""])
+    if report.get("external_fallback_reason") and report["generation_mode"] == "local_only":
+        lines.extend(["*AI report unavailable. This report uses rule-based local guidance.*", ""])
     fallback_messages = {
         "not_configured": "External generation was requested but the provider is not configured.",
-        "provider_quota_error": "Gemini's report-generation quota is currently unavailable. No All-in-One report was generated; please try again after quota is restored.",
+        "provider_quota_error": "AI report unavailable. Gemini reported a quota or rate limit. Local guidance is included.",
         "provider_http_error": "The provider rejected the request. Check API access, billing and rate limits.",
         "provider_unavailable": "The provider could not be reached. Check the server network connection.",
         "provider_incomplete": "The provider did not complete the response.",

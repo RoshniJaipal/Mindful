@@ -33,7 +33,7 @@ def load_project_env(path: str | Path | None = None) -> None:
     """
     env_path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / ".env"
     try:
-        lines = env_path.read_text(encoding="utf-8").splitlines()
+        lines = env_path.read_text(encoding="utf-8-sig").splitlines()
     except FileNotFoundError:
         return
 

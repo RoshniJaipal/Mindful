@@ -6,7 +6,11 @@ export function Link({ to, className, children, ...props }) {
     event.preventDefault();
     window.history.pushState({}, '', to);
     window.dispatchEvent(new PopStateEvent('popstate'));
-    if (to === '/') window.scrollTo({ top: 0, behavior: 'smooth' });
+    requestAnimationFrame(() => {
+      const id = to.split('#')[1];
+      if (id) document.getElementById(id)?.scrollIntoView();
+      else window.scrollTo(0,0);
+    });
   }, [to]);
 
   return <a href={to} className={className} onClick={handleClick} {...props}>{children}</a>;

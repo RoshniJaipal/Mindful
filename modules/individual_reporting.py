@@ -167,7 +167,7 @@ def build_individual_model_report(
     }
     if standalone_text:
         report["disclaimer"] += " For concerns, speak with a qualified mental-health professional."
-    if not external_llm_consent or age_group not in {"18–24", "25–34", "35–44", "45 and above"}:
+    if external_llm_consent is not True or age_group not in {"18–24", "25–34", "35–44", "45 and above"}:
         if standalone_text:
             logger.info("schizophrenia text report local reason=%s",
                         "consent_not_granted" if not external_llm_consent else "age_not_eligible")
@@ -176,12 +176,14 @@ def build_individual_model_report(
         report["external_report_unavailable"] = True
 
     try:
-        from modules.reporting import _get_retriever, get_llm_configuration
+        from modules.reporting import _get_retriever, get_llm_configuration, configure_gemini_report
         from mh_report.generation import make_client
         from mh_report.generation.full_report import FullNarrativeError, MODULE_DISPLAY, generate_full_report
         from mh_report.generation.llm import GeminiClient
 
-        if not get_llm_configuration()["enabled"]:
+        config = get_llm_configuration()
+        if not config["enabled"]:
+            report["external_fallback_reason"] = config.get("reason", "not_configured")
             if standalone_text:
                 logger.warning("schizophrenia text report local reason=provider_not_configured")
             return report
@@ -190,12 +192,16 @@ def build_individual_model_report(
             if standalone_text:
                 logger.warning("schizophrenia text report local reason=external_provider_unavailable")
             return report
-        if standalone_text and isinstance(llm, GeminiClient):
-            llm.max_attempts = 1
-            llm.retry_validation = False
-            llm.timeout = min(llm.timeout, 90)
-            if llm.model == "gemini-3.5-flash":
-                llm.thinking_level = "low"
+        if isinstance(llm, GeminiClient):
+            configure_gemini_report(llm)
+            from mh_report.generation.llm import _full_report_schema
+            from mh_report.generation.full_report import SECTION_TITLES
+            from copy import deepcopy
+            schema = deepcopy(_full_report_schema())
+            sections = schema["properties"]["sections"]
+            sections.update(minItems=7, maxItems=7)
+            sections["items"]["properties"]["claims"]["maxItems"] = 3
+            llm.individual_response_schema = schema
     except Exception as error:
         import logging
         logging.getLogger(__name__).warning(
@@ -226,6 +232,13 @@ def build_individual_model_report(
         )
     except FullNarrativeError as error:
         report["external_request_attempted"] = error.request_attempted
+        report["failure_code"] = error.reason
+        report["external_fallback_reason"] = {
+            "provider_quota_error": "quota",
+            "provider_unavailable": "connection",
+            "provider_timeout": "connection",
+            "validation_failed": "validation",
+        }.get(error.reason, error.reason)
         if standalone_text:
             logger.warning("schizophrenia text report local reason=%s validation_code=%s attempted=%s",
                            error.reason, getattr(error, "validation_code", None), error.request_attempted)
@@ -257,10 +270,13 @@ def build_individual_model_report(
         report["sections"][index]["text"] = " ".join(paragraphs)
         applied = True
     if not applied:
+        report["external_fallback_reason"] = "validation"
         if standalone_text:
             logger.warning("schizophrenia text report local reason=no_validated_narrative")
         return report
     report.pop("external_report_unavailable", None)
+    if isinstance(llm, GeminiClient):
+        report["narrative_provider"] = "gemini"
     report["generation"] = "llm_narrative"
     report["generation_mode"] = "local_with_external_ai_narrative"
     report["references"] = [

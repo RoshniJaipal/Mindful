@@ -240,10 +240,12 @@ test('All-in-One keeps print and retake while individual depression keeps Markdo
   const downloadComponent = await readFile(new URL('../src/components/ReportDownload.jsx', import.meta.url), 'utf8');
   assert.match(depressionPage, /<ReportDownload markdown=\{results\.reportMarkdown\}/);
   assert.match(unifiedPage, /<ReportDownload printOnly \/>/);
-  assert.match(unifiedPage, /Retake All-in-One Assessment/);
+  assert.match(unifiedPage, /Retake Assessment/);
   assert.doesNotMatch(unifiedPage, /screening-result-card/);
-  assert.match(downloadComponent, /\{!printOnly && <a/);
-  assert.match(downloadComponent, /download="screening-report\.md"/);
+  assert.doesNotMatch(downloadComponent, /download=|Download report/i);
+  const individual = await readFile(new URL('../src/components/IndividualReport.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(individual, /download=|Download report/i);
+  assert.match(individual, /Print \/ Save as PDF/);
 });
 
 test('the consent control names the active service and age-gates the opt-in', async () => {

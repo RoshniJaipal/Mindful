@@ -4,6 +4,7 @@ import logging
 import os
 import time
 import random
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,8 +14,33 @@ logger = logging.getLogger(__name__)
 
 # Check the current model list before relying on this name; override it with
 # the GEMINI_MODEL environment variable or the --model option.
-DEFAULT_MODEL = "gemini-3.5-flash"
+DEFAULT_MODEL = "gemini-3.6-flash"
 DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+def gemini_config_error(key, model):
+    """Local checks only. Access and quota cannot be inferred from key presence."""
+    if not key or not key.strip():
+        return "not_configured"
+    if (not key.isascii() or not key.isprintable() or any(c.isspace() for c in key)
+            or re.fullmatch(r"(?i)[<\[]?(?:your|paste|insert|replace|example|placeholder)[\w.\-]*key[\w.\-]*[>\]]?", key)):
+        return "provider_auth_error"
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", model or ""):
+        return "model_unavailable"
+    return None
+
+
+def classify_gemini_http(code, detail):
+    # Classify only known machine-readable codes. Don't log Google's response text.
+    entries = detail.get("details") if isinstance(detail, dict) else None
+    reasons = [item.get("reason") for item in entries if isinstance(item, dict)] if isinstance(entries, list) else []
+    if any(value in ("API_KEY_INVALID", "API_KEY_EXPIRED") for value in reasons):
+        return "provider_auth_error"
+    if code >= 500:
+        return "provider_service_error"
+    return {400: "invalid_request", 401: "provider_auth_error", 403: "permission_denied",
+            404: "model_unavailable", 408: "provider_timeout", 429: "provider_quota_error"}.get(
+                code, "provider_http_error")
 
 
 class LLMError(RuntimeError):
@@ -22,7 +48,9 @@ class LLMError(RuntimeError):
 
     def __init__(self, message, *, reason="provider_error", provider_status=None, provider_message=None):
         super().__init__(message)
-        self.reason = reason
+        # Existing transport callers group access failures together.
+        self.report_reason = reason
+        self.reason = "provider_auth_error" if reason == "permission_denied" else reason
         self.provider_status = provider_status
         self.provider_message = provider_message
 
@@ -126,7 +154,7 @@ class GeminiClient:
 
     def __init__(self, model: str | None = None, api_key: str | None = None,
                  base_url: str = DEFAULT_BASE, timeout: float = 180.0, max_attempts: int = 3):
-        self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
+        self.model = (model if model is not None else os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)).strip().removeprefix("models/")
         self.name = self.model
         self._key = api_key or os.environ.get("GEMINI_API_KEY")
         self.base_url, self.timeout = base_url.rstrip("/"), timeout
@@ -134,8 +162,10 @@ class GeminiClient:
         self.thinking_level: str | None = None
 
     def generate_json(self, system: str, prompt: str) -> str:
-        if not self._key:
-            raise LLMError("GEMINI_API_KEY is not set", reason="not_configured")
+        issue = gemini_config_error(self._key, self.model)
+        if issue:
+            field = "GEMINI_MODEL" if issue == "model_unavailable" else "GEMINI_API_KEY"
+            raise LLMError(f"Missing or invalid {field}", reason=issue)
         url = f"{self.base_url}/models/{urllib.parse.quote(self.model)}:generateContent"
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
@@ -168,18 +198,14 @@ class GeminiClient:
                     payload = json.loads(response.read().decode("utf-8"))
                 break
             except urllib.error.HTTPError as error:
-                raw_error = error.read(8192).decode("utf-8", "replace")
                 try:
-                    error_json = json.loads(raw_error)
-                    error_detail = error_json.get("error", {}) if isinstance(error_json, dict) else {}
-                    provider_status = error_detail.get("status") if isinstance(error_detail, dict) else None
-                    provider_message = error_detail.get("message") if isinstance(error_detail, dict) else None
-                except (ValueError, TypeError):
-                    provider_status, provider_message = None, None
-                if isinstance(provider_message, str):
-                    provider_message = provider_message.replace(self._key, "[REDACTED]")[:400]
-                logger.warning("external report HTTP failure provider=gemini status=%s google_status=%s message=%s attempt=%s",
-                               error.code, provider_status, provider_message, attempt + 1)
+                    payload_error = json.loads(error.read(8192))
+                    detail = payload_error.get("error") if isinstance(payload_error, dict) else None
+                except (OSError, ValueError, TypeError):
+                    detail = None
+                reason = classify_gemini_http(error.code, detail)
+                logger.warning("Gemini HTTP status=%d category=%s attempt=%d",
+                               error.code, reason, attempt + 1)
                 # A 429 is an exhausted/rate-limited quota response. Retrying it
                 # immediately can consume additional quota without improving
                 # the outcome; only retry transient server failures.
@@ -191,15 +217,13 @@ class GeminiClient:
                         delay = (2 ** attempt) * 2
                     time.sleep(delay + random.uniform(0, 0.5))
                     continue
-                reason = "provider_auth_error" if error.code in (401, 403) else (
-                    "provider_quota_error" if error.code == 429 else
-                    "model_unavailable" if error.code == 404 else "provider_http_error")
-                raise LLMError(f"Gemini returned HTTP {error.code}", reason=reason,
-                               provider_status=provider_status, provider_message=provider_message) from None
+                raise LLMError(f"Gemini returned HTTP {error.code}", reason=reason) from None
             except (urllib.error.URLError, OSError, ValueError) as error:
                 logger.warning("external report transport failure provider=gemini error_type=%s attempt=%s",
                                type(error).__name__, attempt + 1)
-                raise LLMError(f"Gemini request failed ({type(error).__name__})", reason="provider_unavailable") from None
+                reason = ("provider_timeout" if isinstance(getattr(error, "reason", error), TimeoutError)
+                          else "provider_error" if isinstance(error, ValueError) else "provider_unavailable")
+                raise LLMError("Gemini request failed", reason=reason) from None
 
         if not isinstance(payload, dict):
             raise LLMError("Gemini returned an invalid response", reason="provider_error")
@@ -217,6 +241,63 @@ class GeminiClient:
         logger.info("external report response received provider=gemini model=%s latency_ms=%d",
                     self.name, (time.monotonic() - started) * 1000)
         return text
+
+
+class GoogleGenAIReportClient(GeminiClient):
+    """Official SDK transport for application reports. No client before consent."""
+    narrative_provider = "GeminiClient"
+
+    def _request(self, system, prompt, *, timeout):
+        from google import genai
+        from google.genai import types
+        options = types.HttpOptions(
+            base_url="https://generativelanguage.googleapis.com", api_version="v1beta",
+            timeout=int(timeout * 1000), retry_options=types.HttpRetryOptions(attempts=1),
+        )
+        config = types.GenerateContentConfig(
+            system_instruction=system, max_output_tokens=6000,
+            response_mime_type="application/json",
+            response_json_schema=getattr(self, "individual_response_schema", None) or (_full_report_schema() if "fixed_screening_output" in prompt else None),
+            thinking_config=types.ThinkingConfig(thinking_level="LOW") if self.thinking_level else None,
+        )
+        with genai.Client(api_key=self._key, vertexai=False, http_options=options) as client:
+            response = client.models.generate_content(model=self.model, contents=prompt, config=config)
+        if not response.candidates:
+            raise LLMError("Empty response", reason="provider_empty")
+        candidate = response.candidates[0]
+        if candidate.finish_reason != types.FinishReason.STOP:
+            raise LLMError("Incomplete response", reason="provider_incomplete")
+        text = "".join(part.text for part in (candidate.content.parts if candidate.content else []) or []
+                       if part.text and not part.thought)
+        if not text.strip():
+            raise LLMError("Empty narrative", reason="provider_empty")
+        return text
+
+    def generate_json(self, system, prompt):
+        issue = gemini_config_error(self._key, self.model)
+        if issue:
+            raise LLMError("Invalid configuration", reason=issue)
+        try:
+            return self._request(system, prompt, timeout=self.timeout)
+        except LLMError:
+            raise
+        except Exception as exc:
+            # SDK errors may contain request or response bodies. Retain only safe categories.
+            code = getattr(exc, "code", None)
+            details = getattr(exc, "details", {})
+            if isinstance(code, int):
+                reason = classify_gemini_http(code, details.get("error", details) if isinstance(details, dict) else {})
+            elif isinstance(exc, TimeoutError) or "Timeout" in type(exc).__name__:
+                reason = "provider_timeout"
+            elif isinstance(exc, ImportError):
+                reason = "setup_failed"
+            elif isinstance(exc, (TypeError, ValueError)):
+                reason = "invalid_request"
+            else:
+                reason = "provider_unavailable"
+            logger.warning("Gemini SDK request failed status=%s category=%s",
+                           code if isinstance(code, int) else None, reason)
+            raise LLMError("Gemini report unavailable", reason=reason) from None
 
 
 GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile"     # unverified: check Groq's current model list
@@ -275,7 +356,7 @@ def make_client(provider: str | None = None):
     if name in ("", "none"):
         return None
     if name == "gemini":
-        return GeminiClient()
+        return GoogleGenAIReportClient()
     if name == "groq":
         return GroqClient()
     if name == "openai":

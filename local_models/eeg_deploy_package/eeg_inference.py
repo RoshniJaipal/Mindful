@@ -124,8 +124,13 @@ def _binarize_and_clean(img):
         info["reason"] = "image too small"
         return None, info
     s = PREP["work_width"] / w0
-    gray = cv2.resize(gray, (PREP["work_width"], int(round(h0 * s))),
+    # The model was trained at this working width. Keep the original
+    # upload untouched and preserve aspect ratio in this analysis copy.
+    gray = cv2.resize(gray, (PREP["work_width"], max(1, int(round(h0 * s)))),
                       interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+    info["original_width_px"] = w0
+    info["original_height_px"] = h0
+    info["working_width_px"] = gray.shape[1]
     info["blur_score"] = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     norm = normalize_background(gray)
     den = cv2.GaussianBlur(norm, (3, 3), 0)
@@ -271,7 +276,10 @@ def page_features(img, page_sec=10.0):
     tf = [t for t in (trace_features(s, fs) for s in sigs if s is not None) if t is not None]
     info.update({"est_traces": int(len(base)), "valid_traces": len(tf), "px_per_sec": fs})
     if len(tf) < FEAT["min_valid_traces"]:
-        info.update({"ok": False, "reason": f"only {len(tf)} usable traces (need {FEAT['min_valid_traces']})"})
+        info.update({"ok": False, "reason":
+            f"only {len(tf)} usable traces (need {FEAT['min_valid_traces']}; "
+            f"{len(base)} candidate rows detected). Upload a sharp, complete page "
+            "with distinct waveform rows; grids and labels do not count"})
         return None, info, dbg
     df = pd.DataFrame(tf)
     out = {}
@@ -298,7 +306,23 @@ def add_calibrated(df, sens_uv_per_mm, speed_mm_s, page_sec, is_bipolar):
 
 # ----------------------------- checks + prediction -----------------------------
 def read_image_bytes(data):
-    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+    if not data:
+        return None
+    encoded = np.frombuffer(data, np.uint8)
+    # OpenCV ignores EXIF orientation with IMREAD_UNCHANGED. JPEGs are
+    # 8-bit, so decode them with orientation enabled. Keep PNG depth/alpha
+    # handling below. No resize is performed on the decoded upload.
+    flags = cv2.IMREAD_COLOR if data[:2] == b"\xff\xd8" else cv2.IMREAD_UNCHANGED
+    try:
+        img = cv2.imdecode(encoded, flags)
+    except cv2.error:
+        return None
+    # OpenCV's median filter requires 8-bit input for our kernel size.
+    # Decode 16-bit PNGs without changing already-supported 8-bit images.
+    if img is not None and img.dtype == np.uint16:
+        img = np.rint(img.astype(np.float64) / 257.0).astype(np.uint8)
+    if img is not None and img.dtype != np.uint8:
+        return None
     if img is not None and img.ndim == 3 and img.shape[2] == 4:
         a = img[:, :, 3:4].astype(np.float32) / 255.0
         img = (img[:, :, :3] * a + 255 * (1 - a)).astype(np.uint8)
@@ -307,8 +331,13 @@ def read_image_bytes(data):
 
 def check_and_measure(img, sens, speed, page_sec, montage):
     ck, reasons = _CFG["checks"], []
+    # Width is measured on the decoded, oriented upload, before the
+    # fixed-width working copy used by the trained feature extractor.
     if img.shape[1] < ck["min_width_px"]:
-        reasons.append(f"image too small ({img.shape[1]} px wide; need >= {ck['min_width_px']})")
+        reasons.append(
+            f"image too small ({img.shape[1]} px wide; need >= {ck['min_width_px']}). "
+            "Upload the original full-resolution page without enlarging a thumbnail"
+        )
     fts, info, _ = page_features(img, page_sec)
     if fts is None:
         reasons.append(info.get("reason") or "could not read waveforms")

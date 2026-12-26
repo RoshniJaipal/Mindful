@@ -7,7 +7,7 @@ from modules.unified.classifier import (
     InvalidUnifiedTextError, MIN_TEXT_WORDS_MESSAGE, get_classifier as get_unified_classifier,
     meets_minimum_words, validate_text,
 )
-from modules.reporting import build_screening_report, canonical_results_from_assessment
+from modules.reporting import ReportGenerationError, build_screening_report, canonical_results_from_assessment
 
 
 class InvalidCombinedAssessmentError(ValueError):
@@ -50,20 +50,25 @@ def run_combined_assessment(
     gad7 = questionnaire_results["GAD-7"]
     phq9_safety_flag = depression["safety_flags"]["PHQ-9"]["question_9"]
 
-    report = build_screening_report(
-        report_mode="all_in_one",
-        phq9_responses=phq9_responses,
-        gad7_responses=gad7_responses,
-        context_answers=context_answers,
-        canonical_results=canonical_results_from_assessment(depression),
-        bipolar_category=bipolar_result["category"],
-        experimental_outputs={
-            "multi_category_text": "unclear" if text_result["unclear"] else text_result["label"],
-            "schizophrenia_text": schizophrenia_result["category"],
-        },
-        external_llm_consent=external_llm_consent,
-        submitted_text=text,
-    )
+    try:
+        report = build_screening_report(
+            report_mode="all_in_one",
+            phq9_responses=phq9_responses,
+            gad7_responses=gad7_responses,
+            context_answers=context_answers,
+            canonical_results=canonical_results_from_assessment(depression),
+            bipolar_category=bipolar_result["category"],
+            experimental_outputs={
+                "multi_category_text": "unclear" if text_result["unclear"] else text_result["label"],
+                "schizophrenia_text": schizophrenia_result["category"],
+            },
+            external_llm_consent=external_llm_consent,
+            submitted_text=text,
+        )
+    except ReportGenerationError as error:
+        if error.safety:
+            error.safety = {**error.safety, "phrase_alert": text_result["crisis_flag"]}
+        raise
 
     overview = [
         "Each component was run independently. Questionnaire results are not added together or compared.",

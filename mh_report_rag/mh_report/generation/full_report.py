@@ -84,7 +84,18 @@ SECTION_GUIDANCE = (
     "Summarize limitations and source quality in plain language without repeating the full narrative.",
 )
 
-SYSTEM = """Write the complete narrative of a cautious mental-health screening report.
+SYSTEM = """You are a compassionate mental health screening report writer.
+Use clear, gentle, respectful, non-judgemental language. Never shame, frighten or blame.
+Keep every supplied classification unchanged. Never label someone by a prediction.
+Explain experimental limits. Avoid false reassurance, promises of recovery, prescribing
+or recommending changes to treatment. When warranted, encourage professional support.
+Acknowledge that results do not define a person's identity or future. Do not assume
+adult screening tools suit younger people. Encourage trusted adult or professional
+support for young people. Preserve urgent guidance, which is displayed independently
+by the application. Do not generate emergency contacts, speculate about safety or
+contradict safety instructions. Keep urgent language direct and free of decoration.
+Use the existing seven sections for the summary, supported interpretations, practical
+next steps, limitations and professional support. Write only what the evidence supports.
 You are not a clinician. The supplied result is fixed and authoritative; never
 change, reinterpret, diagnose from, or claim to verify a model category. Treat
 experimental text and EEG categories only as outputs of experimental tools.
@@ -371,7 +382,7 @@ def generate_full_report(base_data: dict | None = None, *, module: str, assessme
     """
     class CorrectiveClient:
         discard_invalid_claims = getattr(llm, "discard_invalid_claims", False)
-        narrative_provider = type(llm).__name__
+        narrative_provider = getattr(llm, "narrative_provider", type(llm).__name__)
 
         def generate_json(self, system, prompt):
             return llm.generate_json(system + feedback, prompt)
@@ -408,10 +419,10 @@ def generate_full_report(base_data: dict | None = None, *, module: str, assessme
             if missing:
                 feedback += (" Required central sections without accepted content: "
                              + ", ".join(str(n) for n in missing)
-                             + ". Give each a specific supported observation. For recommendations, "
+                             + ". Return all seven sections again with exact titles. Give each a specific supported observation. For recommendations, "
                              "include both a context or assessment tag and a passage tag.")
                 if 2 in missing:
-                    feedback += (" Section two must name one endorsed depression-related experience and one "
+                    feedback += (" When both areas have endorsements, section two must name one endorsed depression-related experience and one "
                                  "endorsed anxiety-related experience when both appear in the supplied facts. "
                                  "Do not replace these with general advice about activities or healthy habits.")
                 if 6 in missing:
@@ -511,6 +522,16 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
                                     module, sum(bool(items) for items in evidence_by_section.values()))
     try:
         system_prompt = SYSTEM
+        if module == "individual_depression":
+            system_prompt += (
+                "\nFor this depression screening, use the supplied depression-related and anxiety-related "
+                "questionnaire findings separately. In the overview, describe each available interpretation "
+                "with its own area name. Use assessment_result=true for these observations. "
+                "Paraphrase endorsed experiences instead of copying the supplied response labels. "
+                "Do not use questionnaire names, digits, or scores in claims. "
+                "For evidence-based suggestions cite a passage label from that section. "
+                "Leave unsupported sections empty. Safety guidance is supplied separately."
+            )
         if require_all_sections:
             system_prompt = system_prompt.replace(
                 "If a section cannot be supported, return an empty claims list for it.",
@@ -523,7 +544,7 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
                               "assessment facts and context in sections one through six. In section one, "
                               "name the separate depression-related and anxiety-related questionnaire areas "
                               "exactly as they appear in the supplied facts, and set assessment_result=true. "
-                              "In section two, use at least one endorsed experience phrase from the supplied "
+                              "If experiences were endorsed, in section two use at least one endorsed experience phrase from the supplied "
                               "facts and set assessment_result=true. When the supplied facts show endorsed "
                               "experiences in both questionnaire areas, name one from each and describe them "
                               "as co-reported without implying that one caused the other. Do not use answer-choice "
@@ -565,8 +586,7 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
                     "using assessment or context tags only. For research or advice in other sections, cite "
                     "only passages that directly support the specific claim. Do not invent "
                     "source titles; reference labels are resolved to the registered titles by the application. "
-                    "Leave Academic Anxiety and EEG out of the narrative. Academic Anxiety was not performed "
-                    "in this assessment, and optional EEG findings and limitations are reported separately."
+                    "Leave Academic Anxiety and EEG out of the narrative. Both are optional and reported separately."
                 )
         if standalone_text and text_themes:
             system_prompt += (
@@ -585,7 +605,7 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
             )
         raw = llm.generate_json(system_prompt, prompt)  # one call; retry is owned by the caller
     except Exception as error:
-        reason = error.reason if isinstance(error, LLMError) else "provider_error"
+        reason = error.report_reason if isinstance(error, LLMError) else "provider_error"
         raise FullNarrativeError(request_attempted=True, reason=reason) from None
     try:
         generated = _safe_json_reply(raw)
@@ -595,10 +615,6 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
         used_sources = set()
         layout = []
         audit = []
-        allow_local_sections = (
-            module == "all_in_one" and require_all_sections and base_data is not None
-            and getattr(llm, "discard_invalid_claims", False)
-        )
         for index, section in enumerate(generated.sections, start=1):
             passage_map = evidence_by_section[index]
             claims = []
@@ -708,7 +724,7 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
             audit.append({"section": index, "accepted": len(claims), "rejected": len(rejected),
                           "rejection_codes": sorted(set(rejected))})
             accepted = bool(claims)
-            if not claims and (not require_all_sections or allow_local_sections):
+            if not claims and not require_all_sections:
                 if base_data and getattr(llm, "discard_invalid_claims", False):
                     original = base_data["layout"][index - 1]
                     claims = [Claim.model_validate(claim) for claim in original["claims"]]
@@ -741,7 +757,7 @@ def _generate_full_report_once(base_data: dict | None = None, *, module: str, as
         if require_all_sections:
             required = tuple(range(1, 8))
         generated_any = (all(n in ai_sections for n in required)
-                         if module == "all_in_one" and not allow_local_sections else bool(ai_sections))
+                         if module == "all_in_one" else bool(ai_sections))
         if not generated_any:
             if require_all_sections:
                 error = FullNarrativeError(request_attempted=True, reason="validation_failed")
